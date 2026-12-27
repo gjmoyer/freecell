@@ -195,6 +195,14 @@ main {
   align-items: center;
   min-height: 0;
 }
+#reload {
+  min-height: 2.5em;
+  padding: 0.25em 1em;
+  color: var(--gold);
+  background: var(--bar);
+  white-space: normal;
+  text-decoration: underline;
+}
 #deal {
   height: calc(3.65 * var(--u));
   font-size: max(13px, 1.02 * var(--u));

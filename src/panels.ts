@@ -169,7 +169,7 @@ export const rules = `
   <h3>Build the foundations</h3><p>Move all 52 cards to the four suit spaces at the top right, from ace through king. Each card there earns one point. Foundation moves are final unless you undo.</p>
   <h3>Arrange the columns</h3><p>Stack cards one rank lower in alternating colors. Any card can start an empty column. Park one exposed card in each of the four free cells at the top left.</p>
   <h3>Move a sequence</h3><p>Drag a descending run by its top card. Its maximum length is (empty cells + 1) × 2 per empty column, excluding the destination. With two empty cells and one spare column you can move six cards.</p>
-  <h3>Controls</h3><p>Tap for an automatic move or turn off single tap to select a card and then its destination. Safe cards move home automatically by default. Change both in Settings.</p><p>Use arrows to navigate, Space to play, Z to undo, Y to redo, H for a hint and Escape to cancel or pause. Tap the clock to pause. Moves count player actions, including replayed moves.</p>`
+  <h3>Controls</h3><p>Tap for an automatic move or turn off single tap to select a card and then its destination. With single tap on, tap a highlighted card to follow the hint. Safe cards move home automatically by default. Change both in Settings.</p><p>Use arrows to navigate, Space to play, Z to undo, Y to redo, H for a hint and Escape to cancel or pause. Tap the clock to pause. Moves count player actions, including replayed moves. Finish counts as one move.</p>`
 export function victory(s: Session) {
   const r = s.round
   const prize =

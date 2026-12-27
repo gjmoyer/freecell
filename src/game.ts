@@ -120,20 +120,19 @@ function value(b: Board) {
   return v
 }
 
+// Reordering columns or free cells doesn't change the available moves.
+export function positionKey(b: Board) {
+  const columns = b.slice(0, 8).map((p) => p.join('.')).sort().join('/')
+  return columns + '|' + b.slice(8, 12).flat().sort().join('.')
+}
+
 export function solve(start: Board, limit = 1200, auto = true) {
   const seen = new Set<string>()
   const path: Move[] = []
   function search(b: Board): boolean {
     if (score(b) === 52) return true
     if (seen.size >= limit || path.length >= 90) return false
-    const key =
-      b
-        .slice(0, 8)
-        .map((p) => p.join('.'))
-        .sort()
-        .join('/') +
-      '|' +
-      b.slice(8, 12).flat().sort().join('.')
+    const key = positionKey(b)
     if (seen.has(key)) return false
     seen.add(key)
     const options = moves(b)
@@ -155,4 +154,15 @@ export function solve(start: Board, limit = 1200, auto = true) {
     return false
   }
   return { path: search(start) ? path : [], explored: seen.size }
+}
+
+export function hintPath(start: Board, auto: boolean) {
+  const { path } = solve(start, 700)
+  if (auto) return path
+  // Show each safe promotion explicitly when the player moves cards home manually.
+  let board = start
+  return path.flatMap((move) => {
+    board = play(board, move, false)
+    return [move, ...promote(board)]
+  })
 }

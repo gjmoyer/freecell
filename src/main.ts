@@ -1,7 +1,9 @@
-import { legal, moves, score, solve, finishMoves, type Move } from './game.ts'
+import { moves, score, finishMoves, type Move } from './game.ts'
 import { deals } from './deals.ts'
 import { icon, pip } from './art.ts'
-import { Session, challenge, daily, levels, themes, type Game, type Preferences } from './session.ts'
+import {
+  Session, challenge, daily, levels, saveKey, themes, type Game, type Preferences, type SaveKind,
+} from './session.ts'
 import { Table } from './table.ts'
 import { celebrate } from './celebration.ts'
 import {
@@ -35,6 +37,8 @@ let finishTimer = 0
 let started = false
 let last = performance.now()
 let lastSave = 0
+let stale = false
+let pendingWrite: SaveKind | undefined
 
 function notify(message: string) {
   notice.textContent = message
@@ -42,9 +46,33 @@ function notify(message: string) {
   clearTimeout(noticeTimer)
   noticeTimer = window.setTimeout(() => notice.classList.remove('visible'), 3000)
 }
-function save() {
-  if (!session.save()) notify('Browser storage unavailable. Progress is temporary.')
+function markStale() {
+  stale = true
+  byId('deal').hidden = true
+  byId('reload').hidden = false
+}
+function flushSave() {
+  if (stale || !pendingWrite) return
+  const result = session.save(pendingWrite)
+  pendingWrite = undefined
+  if (result === 'conflict') markStale()
+  if (result === 'unavailable') notify('Browser storage unavailable. Progress is temporary.')
+}
+function save(kind: SaveKind = 'game') {
   lastSave = performance.now()
+  if (stale) return
+  if (pendingWrite) {
+    if (kind === 'game') pendingWrite = kind
+    return
+  }
+  pendingWrite = kind
+  // Serialize the revision check and write across tabs when Web Locks are available.
+  try {
+    if (navigator.locks) return void navigator.locks.request(saveKey, flushSave).catch(flushSave)
+  } catch {
+    // Some browser privacy settings block access to the lock manager.
+  }
+  flushSave()
 }
 function sound(win = false) {
   if (!session.prefs.sound || !window.AudioContext) return
@@ -70,7 +98,7 @@ function tick() {
   if (started && !dialog.open && !session.round.won && !document.hidden) {
     session.round.elapsed += now - last
     byId('clock').textContent = time(session.round.elapsed)
-    if (now - lastSave > 5000) save()
+    if (now - lastSave > 5000) save('clock')
   }
   last = now
 }
@@ -100,7 +128,7 @@ function header() {
       : '')
 }
 
-function render(animate = false) {
+function render(animate = false, board = session.board) {
   const { round: r, prefs } = session
   document.body.dataset.theme = prefs.theme
   document.body.classList.toggle('large', prefs.large)
@@ -108,7 +136,7 @@ function render(animate = false) {
   byId('timer').toggleAttribute('disabled', !!finishTimer)
   byId('clock').textContent = time(r.elapsed)
   byId('moves').textContent = String(r.actions)
-  byId('score').textContent = String(score(session.board))
+  byId('score').textContent = String(score(board))
   const g = r.game
   const deal = byId('deal')
   if (g.mode === 'Classic') {
@@ -122,8 +150,8 @@ function render(animate = false) {
   }
   table.quick = prefs.quick
   table.motion = prefs.motion && !matchMedia('(prefers-reduced-motion: reduce)').matches
-  table.render(session.board, animate)
-  const finish = finishMoves(session.board).length > 0 && !r.won
+  table.render(board, animate)
+  const finish = !!finishTimer || (!r.won && finishMoves(board).length > 0)
   footer.innerHTML =
     button('new', 'New Game', 'gold', 'new') +
     button('restart', 'Restart', '', 'restart') +
@@ -147,13 +175,12 @@ async function showWin() {
   show('You won!', victory(session))
 }
 
-function commit(move: Move, auto = session.prefs.auto) {
+function commit(move: Move) {
   tick()
-  if (!session.commit(move, auto)) return
+  if (!session.commit(move)) return
   started = true
   notice.classList.remove('visible')
   sound(session.round.won)
-  if (session.round.won) stopFinish()
   render(true)
   save()
   if (session.round.won) {
@@ -195,14 +222,8 @@ function random(level = -1) {
   start({ mode: 'Classic', seed, level: levels[level] ?? 'Random' })
 }
 function hint() {
-  const available = moves(session.board)
-  const solution = solve(session.board, 700, session.prefs.auto)
-  const choice =
-    solution.path[0] ??
-    available.find((m) => m.to >= 12) ??
-    available.find((m) => m.to < 8) ??
-    available[0]
-  if (!choice) return notify('No moves left. Undo or restart this deal.')
+  const choice = session.hint()
+  if (!choice) return notify('No new moves found. Try undoing a move.')
   session.round.hints++
   table.hint(choice)
   save()
@@ -228,6 +249,9 @@ function action(id: string) {
   const [command, n] = id.split('-')
   const index = Number(n)
   switch (command) {
+    case 'reload':
+      location.reload()
+      break
     case 'close':
     case 'done':
       close()
@@ -318,15 +342,21 @@ function action(id: string) {
       ).catch(() => notify('Fullscreen unavailable.'))
       break
     case 'finish': {
-      const queue = finishMoves(session.board)
-      finishTimer = window.setInterval(
-        () => {
-          const move = queue.shift()
-          if (move && legal(session.board, move)) commit(move, false)
-          else stopFinish()
-        },
-        table.motion ? 110 : 20,
-      )
+      tick()
+      const frames = session.finish()
+      if (!frames.length) break
+      notice.classList.remove('visible')
+      save()
+      // The entire action is saved even if the page closes during the animation.
+      let index = 0
+      finishTimer = window.setInterval(() => {
+        const board = frames[index++]
+        const done = index === frames.length
+        if (done) stopFinish()
+        sound(done)
+        render(true, board)
+        if (done) void showWin()
+      }, table.motion ? 110 : 20)
       break
     }
   }
@@ -370,11 +400,18 @@ document.addEventListener('fullscreenchange', () => {
     .forEach((s) => s.remove())
   header()
 })
+window.addEventListener('storage', (e) => {
+  if (e.key !== saveKey && e.key !== null) return
+  if (session.isStale()) markStale()
+})
 document.addEventListener('visibilitychange', () => {
   last = performance.now()
-  save()
+  if (document.hidden && started && !session.round.won) save('clock')
 })
-window.addEventListener('pagehide', save)
+// An immediate reload can discard a queued Web Locks callback.
+window.addEventListener('pagehide', () => {
+  if (pendingWrite === 'game') flushSave()
+})
 header()
 started = !!session.round.actions
 render()

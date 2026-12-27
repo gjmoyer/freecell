@@ -16,6 +16,7 @@ export class Table {
   private drag?: Drag
   private mutedClick = false
   private hintTimer = 0
+  private hinted?: Move
   private board: Board = []
   private node: HTMLElement
   private commit: (m: Move) => void
@@ -131,8 +132,11 @@ export class Table {
       this.notify('Choose an opposite color one rank higher or an empty space.')
       return
     }
+    const hinted = this.hinted
     this.clear()
     if (!pick) return
+    if (this.quick && hinted?.from === from && pick.count <= hinted.count)
+      return this.commit(hinted)
     if (pick.count > runLength(this.board[from])) {
       this.notify('Select a descending run of alternating colors.')
       return
@@ -158,6 +162,7 @@ export class Table {
 
   hint(m: Move) {
     this.clear()
+    this.hinted = m
     this.mark(m, m.to)
     this.notify(`Move ${name(this.board[m.from].at(-m.count)!)} to ${label(m.to).toLowerCase()}.`)
     this.hintTimer = window.setTimeout(() => this.clear(), 4000)
@@ -165,6 +170,7 @@ export class Table {
 
   clear() {
     clearTimeout(this.hintTimer)
+    this.hinted = undefined
     this.drag?.ghost?.remove()
     this.drag = undefined
     this.selected = undefined

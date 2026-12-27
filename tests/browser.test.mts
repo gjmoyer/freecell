@@ -3,6 +3,67 @@ import assert from 'node:assert/strict'
 import {chromium} from 'playwright'
 import {deal, play, solve} from '../src/game.ts'
 import {deals} from '../src/deals.ts'
+import {saveKey} from '../src/session.ts'
+
+test('single tap follows the indicated run and Finish saves one move', async t => {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ offline: true, reducedMotion: 'reduce' })
+  await page.goto(new URL('../dist/FreeCell.html', import.meta.url).href)
+  const hint = page.locator('footer [data-action="hint"]')
+  const finish = page.locator('footer [data-action="finish"]')
+  const highlighted = page.locator('.hinted')
+  for (let i = 0; i < 90 && !(await finish.count()); i++) {
+    await hint.click()
+    const target = await page.locator('.target').getAttribute('data-pile')
+    const ids = await highlighted.evaluateAll(cards => cards.map(c => c.getAttribute('data-id')))
+    // Tap the exposed card of a highlighted run, including the 5♦ on deal 11352.
+    await highlighted.last().click()
+    for (const id of ids) {
+      const pile = await page.locator(`.card[data-id="${id}"]`).evaluate(el => el.parentElement!.dataset.pile)
+      assert.ok(pile === target || Number(pile) >= 12, 'Tap ignored the hint on move ' + (i + 1))
+    }
+  }
+  assert.equal(await finish.count(), 1)
+  const before = Number(await page.locator('#moves').innerText())
+  assert.ok(Number(await page.locator('#score').innerText()) < 51)
+  await finish.click()
+  await page.locator('dialog[open]').waitFor({ timeout: 4000 })
+  assert.equal(await page.locator('#moves').innerText(), String(before + 1))
+  await page.reload()
+  const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), saveKey)
+  assert.equal(saved.round.actions, before + 1)
+  assert.equal(saved.stats.bestMoves, before + 1)
+  assert.equal(saved.stats.wins, 1)
+  assert.equal(await page.locator('#score').innerText(), '52')
+})
+
+test('older tabs cannot overwrite a newer save, even if storage events are missed', async t => {
+  const browser = await chromium.launch({ channel: 'chrome' })
+  t.after(() => browser.close())
+  const context = await browser.newContext({ offline: true, reducedMotion: 'reduce' })
+  const current = await context.newPage()
+  const idle = await context.newPage()
+  const delayed = await context.newPage()
+  await delayed.addInitScript(() => window.addEventListener('storage', e => e.stopImmediatePropagation()))
+  const url = new URL('../dist/FreeCell.html', import.meta.url).href
+  await current.goto(url)
+  await current.locator('[data-pile="0"] .card').last().dragTo(current.locator('[data-pile="8"]'))
+  await current.waitForFunction(key => !!localStorage.getItem(key), saveKey)
+  await idle.goto(url)
+  await delayed.goto(url)
+  await current.locator('footer [data-action="undo"]').click()
+  await idle.locator('#reload').waitFor({ timeout: 3000 })
+  await idle.goto('about:blank')
+  await delayed.locator('footer [data-action="hint"]').click()
+  await delayed.locator('#reload').waitFor({ timeout: 3000 })
+  await delayed.locator('#reload').click()
+  await delayed.locator('footer [data-action="redo"]').waitFor({ timeout: 3000 })
+  const saved = await current.evaluate(key => JSON.parse(localStorage.getItem(key)!), saveKey)
+  assert.equal(saved.round.cursor, 0)
+  assert.equal(saved.round.hints, 0)
+  assert.equal(saved.round.history.length, 2)
+})
 
 test('difficulty starts on Easy, switches deals and restores the chosen level', async t => {
   const browser = await chromium.launch({ channel: 'chrome' })

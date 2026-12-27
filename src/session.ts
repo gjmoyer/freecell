@@ -1,4 +1,6 @@
-import { deal, legal, play, score, type Board, type Move } from './game.ts'
+import {
+  deal, finishMoves, hintPath, legal, moves, play, positionKey, score, type Board, type Move,
+} from './game.ts'
 import { deals } from './deals.ts'
 
 export const levels = ['Easy', 'Medium', 'Hard', 'Expert', 'Master'] as const
@@ -73,6 +75,7 @@ export function challenge(index: number): Game {
 function fresh() {
   return {
     version: 2,
+    revision: 0,
     round: newRound({ seed: deals[0][0], level: levels[0], mode: 'Classic' }),
     prefs: {
       theme: 'Garden',
@@ -91,7 +94,8 @@ function fresh() {
   }
 }
 type Save = ReturnType<typeof fresh>
-const key = 'garden-freecell.v1'
+export const saveKey = 'garden-freecell.v1'
+export type SaveKind = 'game' | 'clock'
 
 function validBoard(b: Board) {
   return (
@@ -130,13 +134,26 @@ function validGame(game: Game) {
   }
 }
 
-function restore(): Save {
+function readSave(): Save | undefined {
+  const raw = localStorage.getItem(saveKey)
+  if (!raw) return
   try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return fresh()
     const data = JSON.parse(raw) as Save
+    if (!data || typeof data !== 'object') return
+    if (!Number.isSafeInteger(data.revision) || data.revision < 0) data.revision = 0
+    return data
+  } catch {
+    return
+  }
+}
+
+function restore(): Save {
+  const defaults = fresh()
+  try {
+    const data = readSave()
+    if (!data) return defaults
+    defaults.revision = data.revision
     const { round: r, prefs, stats, dates, stars, bonuses, coins } = data
-    const defaults = fresh()
     const counters = [
       r.elapsed,
       r.hints,
@@ -162,7 +179,7 @@ function restore(): Save {
       !stars.every((i) => Number.isInteger(i) && i >= 0 && i < 18) ||
       !counters.every((n) => Number.isFinite(n) && n >= 0)
     )
-      return fresh()
+      return defaults
     // Upgrade the previous opening deal only if the player never made a move.
     if (!data.version && r.game.mode === 'Classic' && r.game.seed === 10019 && !r.actions && !stats.wins && !stats.losses) {
       data.round = defaults.round
@@ -170,12 +187,15 @@ function restore(): Save {
     data.version = defaults.version
     return data
   } catch {
-    return fresh()
+    return defaults
   }
 }
 
 export class Session {
   data = restore()
+  private savedRound = this.data.round
+  // History snapshots are immutable. Undo and redo can reuse their exact solution steps.
+  private plans = new WeakMap<Board, { auto: boolean; path: Move[]; index: number }>()
   get round() {
     return this.data.round
   }
@@ -186,12 +206,36 @@ export class Session {
     return this.data.prefs
   }
 
-  save() {
+  isStale() {
     try {
-      localStorage.setItem(key, JSON.stringify(this.data))
-      return true
+      return (readSave()?.revision ?? 0) !== this.data.revision
     } catch {
       return false
+    }
+  }
+
+  save(kind: SaveKind = 'game') {
+    try {
+      const stored = readSave()
+      if ((stored?.revision ?? 0) !== this.data.revision) return 'conflict'
+      // Timer updates alone shouldn't invalidate a second copy of the same position.
+      if (kind === 'clock') {
+        if (!stored?.round || stored.round.elapsed >= this.round.elapsed) return 'unchanged'
+        stored.round.elapsed = this.round.elapsed
+        localStorage.setItem(saveKey, JSON.stringify(stored))
+      } else {
+        // Keep the latest clock for this round without carrying it across a restart.
+        const elapsed = stored?.round?.elapsed ?? 0
+        if (this.round === this.savedRound && !this.round.won && Number.isFinite(elapsed))
+          this.round.elapsed = Math.max(this.round.elapsed, elapsed)
+        const revision = this.data.revision + 1
+        localStorage.setItem(saveKey, JSON.stringify({ ...this.data, revision }))
+        this.data.revision = revision
+        this.savedRound = this.round
+      }
+      return 'saved'
+    } catch {
+      return 'unavailable'
     }
   }
 
@@ -204,21 +248,63 @@ export class Session {
     this.data.round = newRound(game)
   }
 
+  hint() {
+    if (this.round.won) return
+    const { auto } = this.prefs
+    let plan = this.plans.get(this.board)
+    if (plan?.auto !== auto) {
+      plan = { auto, path: hintPath(this.board, auto), index: 0 }
+      this.plans.set(this.board, plan)
+    }
+    const step = plan.path[plan.index]
+    if (step) return step
+
+    // A bounded search can fail. Don't suggest cycling through previous positions.
+    const seen = new Set(this.round.history.slice(0, this.round.cursor + 1).map(positionKey))
+    const available = moves(this.board).filter(
+      (m) => !seen.has(positionKey(play(this.board, m, auto))),
+    )
+    return available.find((m) => m.to >= 12) ?? available.find((m) => m.to < 8) ?? available[0]
+  }
+
   commit(move: Move, auto = this.prefs.auto) {
-    const r = this.round
-    if (r.won || !legal(this.board, move)) return false
+    if (this.round.won || !legal(this.board, move)) return false
     const next = play(this.board, move, auto)
-    r.history.splice(++r.cursor, Infinity, next)
-    r.actions++
-    if (this.completed()) this.win()
+    const plan = this.plans.get(this.board)
+    if (plan?.auto === auto) {
+      const step = plan.path[plan.index]
+      if (step && step.from === move.from && step.to === move.to && step.count === move.count)
+        this.plans.set(next, { ...plan, index: plan.index + 1 })
+    }
+    this.record(next)
     return true
   }
 
-  completed() {
+  finish() {
+    const frames: Board[] = []
+    if (this.round.won) return frames
+    let board = this.board
+    for (const move of finishMoves(board)) {
+      board = play(board, move, false)
+      frames.push(board)
+      if (this.completed(board)) break
+    }
+    if (frames.length) this.record(board)
+    return frames
+  }
+
+  private record(next: Board) {
+    const r = this.round
+    r.history.splice(++r.cursor, Infinity, next)
+    r.actions++
+    if (this.completed()) this.win()
+  }
+
+  completed(board = this.board) {
     const { game } = this.round
-    if (game.mode === 'Classic' || game.goal.kind === 'win') return score(this.board) === 52
-    if (game.goal.kind === 'collect') return score(this.board) >= game.goal.amount
-    return this.board[12 + game.goal.index].length >= game.goal.amount
+    if (game.mode === 'Classic' || game.goal.kind === 'win') return score(board) === 52
+    if (game.goal.kind === 'collect') return score(board) >= game.goal.amount
+    return board[12 + game.goal.index].length >= game.goal.amount
   }
 
   private win() {

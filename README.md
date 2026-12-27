@@ -12,6 +12,10 @@ Build the four foundations at the top right from ace to king, one suit per pile.
 
 Drag a card or a sequence to its destination. Click or tap a card for an automatic move. In **Settings**, you can switch to selecting the source and destination separately, change the table theme, or turn off automatic foundation moves and card animations.
 
+Choose **Hint** to highlight a move. With single tap enabled, tap any highlighted card to make the suggested move. When **Finish** appears, it completes the remaining foundation moves in one action.
+
+If another tab saves a change, this tab switches to temporary play. Choose **Reload** above the board to load the latest saved game. Reloading discards any temporary moves in this tab.
+
 | Key | Action |
 | --- | --- |
 | Arrow keys | Navigate the board |
@@ -44,7 +48,7 @@ npm test
 npm run test:browser
 ```
 
-The first command checks the game rules and replays a solution for every rated deal. The browser tests use Playwright with Google Chrome installed and run against the standalone file, so build it first.
+The first command checks the game rules and follows hints through every rated deal with automatic foundation moves both on and off. The browser tests use Playwright with Google Chrome installed and run against the standalone file, so build it first.
 
 ## License
 
