@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#032d2c" />
+    <title>FreeCell</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand"><span id="logo"></span>FreeCell</div>
+      <div class="metrics">
+        <button id="timer" data-action="pause" title="Pause game" aria-label="Pause game">
+          <span id="clock">00:00</span>
+        </button>
+        <span>Moves <b id="moves">0</b></span>
+        <span>Score <b id="score">0</b></span>
+      </div>
+      <nav id="tools" aria-label="Game options"></nav>
+    </header>
+    <main>
+      <button id="deal" data-action="new"></button>
+      <div id="board" aria-label="FreeCell table"></div>
+    </main>
+    <footer aria-label="Game controls"></footer>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <dialog aria-labelledby="title"><div id="panel"></div></dialog>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

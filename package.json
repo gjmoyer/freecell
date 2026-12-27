@@ -1,0 +1,17 @@
+{
+  "name": "freecell",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build --base=./ && node standalone.mjs",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "test:browser": "node --experimental-strip-types --test tests/browser.test.mts"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2",
+    "typescript": "5.9.3",
+    "vite": "6.4.4"
+  }
+}
